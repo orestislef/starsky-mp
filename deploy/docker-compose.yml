@@ -1,0 +1,22 @@
+name: starsky-mp
+services:
+  relay:
+    build: .
+    image: starsky-mp-relay
+    container_name: starsky-mp
+    restart: unless-stopped
+    environment:
+      SHMP_JOIN_KEY: ${SHMP_JOIN_KEY:?missing, deploy.sh writes it to .env}
+    ports:
+      - "0.0.0.0:27015:27015/udp"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
