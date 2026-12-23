@@ -45,3 +45,5 @@ target_compile_definitions(starsky_mp PRIVATE
     "SHMP_RELAY_HOST=\"${RELAY_HOST}\"")
 
 add_executable(shmp_host test/host.cpp)
+
+add_subdirectory(../installer installer)

@@ -23,4 +23,4 @@ go build -o "%~dp0build\shmp-server.exe" . || (popd & exit /b 1)
 popd
 
 echo.
-echo built: build\mod\starsky_mp.asi  build\mod\shmp_host.exe  build\shmp-server.exe
+echo built: build\mod\starsky_mp.asi  build\mod\starsky-mp-setup.exe  build\mod\shmp_host.exe  build\shmp-server.exe
