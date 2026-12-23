@@ -1,0 +1,112 @@
+# starsky-mp
+
+Work in progress online multiplayer mod for the 2003 PC game Starsky & Hutch. A small plugin loads into the game and talks to a relay server, up to 8 players in a room.
+
+**Where it is now:** the network side works. The mod loads, connects, and sends and receives cars, tested with simulated cars. It does not read or spawn cars inside the real game yet, so you will not see other players on the road. What helps most right now is people who own the game checking that the mod loads and connects.
+
+<p align="center">
+  <img src="screenshots/e2e.webp" width="560" alt="Eight simulated players connected to one relay, every one sees the other seven">
+</p>
+
+## Try it with the game
+
+You need your own copy of the PC game. No game files are included here.
+
+1. Download `starsky-mp.zip` from [Releases](https://github.com/orestislef/starsky-mp/releases/latest) and unzip it.
+2. Download `dinput8-Win32.zip` from [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/tag/Win32-latest). It has to be the Win32 one, the game is 32-bit.
+3. Put `dinput8.dll` and `starsky_mp.asi` in the game folder, next to `StarskyPC.exe`.
+4. Start the game, wait half a minute, close it.
+5. Open `starsky_mp.log` in the same folder.
+
+There is nothing to type in, the server is already set in the download. A good log looks like this:
+
+```
+starsky_mp loaded into StarskyPC.exe
+exe build: timestamp ... image size ... base ...
+session: server ... room 'default' name 'player' game 'starsky'
+session: connected as player 0
+```
+
+If two people have the game open at the same time, each log also says the other one joined.
+
+Please [open an issue](https://github.com/orestislef/starsky-mp/issues) with the log, whether it worked or not. The `exe build` line matters, it tells which version of the game you have.
+
+### If something is off
+
+- **No log file.** The loader did not start. Rename `dinput8.dll` to `dsound.dll` or `winmm.dll` and try again. If the game is under `Program Files`, also look in `%LOCALAPPDATA%\VirtualStore`, Windows may have put the log there.
+- **Log says loaded but never connected.** A firewall is blocking UDP port 27015 out, or the server is down.
+- **Rejected, reason 3.** Your download is old, get the latest one.
+- **To remove it,** delete the two files.
+
+To change your name or room, put `starsky_mp.ini` from the zip next to the `.asi` and edit it. Players only see others in the same room.
+
+## Build it yourself
+
+Needs Windows, Visual Studio 2022 with the C++ tools, and Go 1.24 or newer.
+
+```bat
+build.bat
+```
+
+This makes `build\mod\starsky_mp.asi`, a test host, and the relay server. The first build also creates `join.key`, a random key that goes into the mod. The relay only lets in mods built with the same key. It keeps strangers out, it is not real security, anyone with the `.asi` can dig it out.
+
+To point the mod at your own server, put its address in a file named `relay.host` before building. Without it the mod connects to `127.0.0.1`.
+
+## Test without the game
+
+```powershell
+pwsh tools\e2e.ps1 -Players 8
+```
+
+Starts a relay and 8 test hosts. Each one loads the real mod with a fake car driving in circles, and passes when it sees all the others moving. Add `-Server host:port` to test a relay that is already running.
+
+The relay has its own tests:
+
+```bash
+cd server
+go test ./...
+```
+
+## Run a relay
+
+It is one small Go program in a container, about 1 MB of memory.
+
+```bash
+cp deploy/server.env.example deploy/server.env   # fill in your server
+bash deploy/deploy.sh
+```
+
+Open UDP port 27015 on the server. To remove everything again:
+
+```bash
+bash deploy/deploy.sh remove
+```
+
+<p align="center">
+  <img src="screenshots/relay.webp" width="700" alt="Relay log with eight players joining and leaving a room">
+</p>
+
+## How it works
+
+- `mod/` is the plugin, C++17. It sends the car 20 times a second and draws the others 100 ms in the past, so movement stays smooth between packets.
+- `server/` is the relay. It passes cars between the players of a room and knows nothing about the game.
+- `mod/src/game.h` is the only door between the network code and the game. `game_sim.cpp` is the fake car, `game_starsky.cpp` is the real game and still empty.
+
+## What is missing
+
+- Find the player's car in memory: position, rotation, speed
+- Find how the game spawns a car
+- Move the spawned car from network data
+- Hook the game's frame loop
+
+If you know your way around a disassembler, `mod/src/starsky_addrs.h` is the place to start.
+
+## Credits
+
+The first known addresses come from [SimoMett/Starsky-and-Hutch-addons](https://github.com/SimoMett/Starsky-and-Hutch-addons).
+
+This is a fan project. It is not affiliated with the makers or owners of Starsky & Hutch.
+
+## License
+
+[MIT](LICENSE)
