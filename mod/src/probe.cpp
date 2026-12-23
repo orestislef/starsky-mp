@@ -19,15 +19,14 @@
 #include <vector>
 
 #include "log.h"
-#include "starsky_addrs.h"
 
 namespace shmp {
 
 namespace {
 
-constexpr int kRounds = 4;
+constexpr int kWatchRounds = 5;
 constexpr int kSamples = 80; // 8 seconds at 10 Hz
-constexpr int kTraceTicks = 20; // every 2 seconds
+constexpr int kTraceTicks = 35; // every second
 constexpr size_t kChunk = 1 << 20;
 constexpr size_t kMaxHits = 200000;
 constexpr int kSpan = 0x800; // how far around a matrix we look
@@ -327,29 +326,31 @@ bool lookForCars(int round, int attempt) {
                                     float jump = 0;
                                     for (size_t i = 1; i < t.poses.size(); i++)
                                         jump = std::max(jump, len(t.poses[i].pos - t.poses[i - 1].pos));
-                                    return t.path < 2.0f || t.align < 0.9f || jump > 0.25f * t.path;
+                                    return t.path < 8.0f || t.path > 1500.0f || t.align < 0.9f ||
+                                           jump > 0.25f * t.path;
                                 }),
                  tracks.end());
     std::sort(tracks.begin(), tracks.end(), [](const Track& a, const Track& b) { return a.align > b.align; });
 
     std::vector<Track> cars;
-    std::vector<std::string> parts;
+    std::vector<std::vector<uintptr_t>> parts;
     for (const Track& t : tracks) {
         size_t i = 0;
         while (i < cars.size() && !together(cars[i], t)) i++;
         if (i == cars.size()) {
-            if (cars.size() >= 10) continue;
+            if (cars.size() >= 60) continue;
             cars.push_back(t);
             parts.emplace_back();
         } else {
-            if (++cars[i].members <= 9) {
-                char s[64];
-                snprintf(s, sizeof(s), " %08x(%s %.3f)", static_cast<unsigned>(t.hit.at), kLayouts[t.hit.layout].name,
-                         t.align);
-                parts[i] += s;
-            }
+            cars[i].members++;
         }
+        parts[i].push_back(t.hit.at);
     }
+    // the player's car has the most parts
+    std::vector<size_t> order(cars.size());
+    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return cars[x].members > cars[y].members; });
+    if (order.size() > 8) order.resize(8);
     if (cars.empty()) {
         if (attempt < 8 || attempt % 6 == 0)
             logf("probe: nothing drives yet, %zu MB in %llu ms, %zu matrices, %zu moved", bytes >> 20, scanMs,
@@ -359,29 +360,146 @@ bool lookForCars(int round, int attempt) {
 
     logf("probe: round %d, %zu MB in %llu ms, %zu matrices, %zu moved, %zu drive, %zu cars", round, bytes >> 20,
          scanMs, hits.size(), movers, tracks.size(), cars.size());
-    for (size_t i = 0; i < cars.size(); i++) {
-        const Track& c = cars[i];
-        bool exe = c.hit.at >= g_base && c.hit.at < g_end;
-        logf("probe: car%zu %08x %s %s align %.3f axis %s%d path %.1f parts %d%s", i, static_cast<unsigned>(c.hit.at),
-             exe ? "exe" : "heap", kLayouts[c.hit.layout].name, c.align, c.axis < 3 ? "row" : "col", c.axis % 3,
-             c.path, c.members, parts[i].c_str());
-    }
-    for (size_t i = 0; i < cars.size() && i < 6; i++) describe(cars[i], static_cast<int>(i), i < 3 && round <= 2);
-
-    // the driver stops for a while at the end, the trace shows which car did the same
-    for (int k = 0; k < kTraceTicks; k++) {
+    for (size_t i = 0; i < order.size(); i++) {
+        const Track& c = cars[order[i]];
         std::string line;
-        for (size_t i = 0; i < cars.size() && i < 8; i++) {
-            Pose p;
-            char s[64];
-            if (readPose(cars[i].hit, p)) snprintf(s, sizeof(s), " | %.1f %.1f %.1f", p.pos.x, p.pos.y, p.pos.z);
-            else snprintf(s, sizeof(s), " | -");
-            line += s;
-        }
-        logf("probe: at%s", line.c_str());
-        Sleep(2000);
+        char t[32];
+        int n = 0;
+        for (int exe = 1; exe >= 0; exe--) // fixed addresses first
+            for (uintptr_t p : parts[order[i]]) {
+                if ((p >= g_base && p < g_end) != (exe == 1) || (exe == 0 && n >= 12) || n >= 30) continue;
+                snprintf(t, sizeof(t), " %08x", static_cast<unsigned>(p));
+                line += t;
+                n++;
+            }
+        logf("probe: car%zu %s align %.3f axis %s%d path %.1f parts %d:%s", i, kLayouts[c.hit.layout].name, c.align,
+             c.axis < 3 ? "row" : "col", c.axis % 3, c.path, c.members, line.c_str());
     }
+    for (size_t i = 0; i < order.size() && i < 3; i++) describe(cars[order[i]], static_cast<int>(i), true);
     return true;
+}
+
+// everything with a rotation at a fixed address, followed for as long as the probe runs. traffic gets
+// moved around by the game, the player's car never jumps, and it stops when the driver stops.
+struct Fixed {
+    Hit hit;
+    Vec last{};
+    float path = 0;      // since the last jump
+    DWORD since = 0;     // when that was
+    float window = 0;    // path in this round
+    int jumps = 0;
+};
+
+void addFixed(std::vector<Fixed>& all) {
+    for (const auto& r : gameMemory()) {
+        if (r.first < g_base || r.first >= g_end) continue;
+        for (uintptr_t at = r.first; at < r.second; at += kChunk) {
+            size_t n = std::min<size_t>(kChunk + 64, r.second - at);
+            if (!readMem(at, g_buf, n)) continue;
+            const float* f = reinterpret_cast<const float*>(g_buf);
+            for (size_t i = 3; i + 16 <= n / 4; i++) {
+                if (!isRotation(f + i, 4)) continue;
+                uintptr_t p = at + i * 4;
+                bool known = false;
+                for (const Fixed& x : all) known = known || x.hit.at == p;
+                if (known || all.size() >= 4000) continue;
+                Fixed x;
+                x.hit = {p, 0, {}};
+                x.since = timeGetTime();
+                all.push_back(x);
+            }
+        }
+    }
+}
+
+void step(std::vector<Fixed>& all) {
+    for (Fixed& x : all) {
+        Pose p;
+        if (!readPose(x.hit, p)) continue;
+        float d = len(p.pos - x.last);
+        if (d > 12.0f) { // more than 100 units a second is not driving
+            x.path = 0;
+            x.since = timeGetTime();
+            x.jumps++;
+        } else {
+            x.path += d;
+            x.window += d;
+        }
+        x.last = p.pos;
+    }
+}
+
+void watchFixed() {
+    std::vector<Fixed> all;
+    for (int round = 1; round <= kWatchRounds; round++) {
+        addFixed(all);
+        for (Fixed& x : all) x.window = 0;
+        for (int i = 0; i < kSamples; i++) {
+            step(all);
+            Sleep(100);
+        }
+        std::vector<Fixed*> best;
+        for (Fixed& x : all)
+            if (x.path > 5.0f) best.push_back(&x);
+        std::sort(best.begin(), best.end(), [](const Fixed* a, const Fixed* b) { return a->path > b->path; });
+        logf("probe: fixed round %d, %zu matrices, %zu drive without a jump", round, all.size(), best.size());
+        // several entries may ride on one car, show each car once and its other entries behind it
+        std::vector<Fixed*> show;
+        for (Fixed* x : best) {
+            bool dup = false;
+            for (Fixed* y : show) dup = dup || len(y->last - x->last) < 4.0f;
+            if (!dup && show.size() < 6) show.push_back(x);
+        }
+        for (size_t i = 0; i < show.size(); i++) {
+            Fixed& x = *show[i];
+            std::string line;
+            char t[48];
+            for (Fixed& y : all)
+                if (&y != &x && y.path > 1.0f && len(y.last - x.last) < 4.0f && line.size() < 200) {
+                    snprintf(t, sizeof(t), " %08x", static_cast<unsigned>(y.hit.at));
+                    line += t;
+                }
+            logf("probe: fix%zu %08x path %.0f in %lu s, now %.1f, jumps %d, rides along:%s", i,
+                 static_cast<unsigned>(x.hit.at), x.path, (timeGetTime() - x.since) / 1000, x.window, x.jumps,
+                 line.c_str());
+            // who points at the start of the entry. a pointer only the player's car has is what we want
+            line.clear();
+            for (const auto& r : gameMemory()) {
+                if (r.first < g_base || r.first >= g_end) continue;
+                for (uintptr_t p = r.first; p < r.second; p += kChunk) {
+                    size_t n = std::min<size_t>(kChunk, r.second - p);
+                    if (!readMem(p, g_buf, n)) continue;
+                    const uint32_t* d = reinterpret_cast<const uint32_t*>(g_buf);
+                    for (size_t k = 0; k < n / 4 && line.size() < 380; k++)
+                        if (d[k] <= x.hit.at && x.hit.at - d[k] <= 0x60 && d[k] % 4 == 0) {
+                            snprintf(t, sizeof(t), " %08x+%x", static_cast<unsigned>(p + k * 4),
+                                     static_cast<unsigned>(x.hit.at - d[k]));
+                            line += t;
+                        }
+                }
+            }
+            logf("probe: fix%zu pointed at by%s", i, line.c_str());
+            uint32_t d[8];
+            if (round == 1 || round == 4)
+                for (int off = -0x60; off < 0x100 && i < 4; off += 32)
+                    if (readMem(x.hit.at + off, d, sizeof(d)))
+                        logf("probe: fix%zu %+04d %08x %08x %08x %08x %08x %08x %08x %08x", i, off, d[0], d[1], d[2],
+                             d[3], d[4], d[5], d[6], d[7]);
+        }
+        for (int k = 0; k < kTraceTicks; k++) {
+            std::string line;
+            char t[64];
+            for (Fixed* x : show) {
+                snprintf(t, sizeof(t), " | %.1f %.1f %.1f", x->last.x, x->last.y, x->last.z);
+                line += t;
+            }
+            logf("probe: at%s", line.c_str());
+            for (int i = 0; i < 10; i++) {
+                step(all);
+                Sleep(100);
+            }
+        }
+    }
 }
 
 void logKnown() {
@@ -397,26 +515,6 @@ void logKnown() {
         if (s[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) g_code.push_back({a, a + s[i].Misc.VirtualSize});
         if (!(s[i].Characteristics & IMAGE_SCN_MEM_WRITE)) g_const.push_back({a, a + s[i].Misc.VirtualSize});
     }
-    // do the public addresses fit this build? the start of a function is usually 55 8b ec or alike
-    const std::pair<const char*, uintptr_t> funcs[] = {{"action", addr::kActionFunc},
-                                                       {"siren sound", addr::kStartSirenSound},
-                                                       {"siren update", addr::kSirenUpdate},
-                                                       {"give weapon", addr::kGiveWeapon},
-                                                       {"resource open", addr::kResourceOpen}};
-    for (const auto& f : funcs) {
-        unsigned char b[8] = {};
-        bool ok = readMem(f.second, b, sizeof(b));
-        logf("probe: %s %08x %s %02x %02x %02x %02x %02x %02x %02x %02x", f.first, static_cast<unsigned>(f.second),
-             ok ? "is" : "unreadable", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
-    }
-}
-
-void logPool() {
-    uint32_t d[8];
-    for (int off = 0; off < 0x80; off += 32)
-        if (readMem(addr::kCarPoolGuess + off, d, sizeof(d)))
-            logf("probe: pool guess +%02x %08x %08x %08x %08x %08x %08x %08x %08x", off, d[0], d[1], d[2], d[3], d[4],
-                 d[5], d[6], d[7]);
 }
 
 DWORD WINAPI probeThread(LPVOID) {
@@ -428,15 +526,8 @@ DWORD WINAPI probeThread(LPVOID) {
     logKnown();
     Sleep(5000); // let the game start up in peace
 
-    int round = 1;
-    for (int attempt = 0; round <= kRounds && attempt < 400; attempt++) {
-        if (lookForCars(round, attempt)) {
-            if (round == 1) logPool();
-            round++;
-        } else {
-            Sleep(4000);
-        }
-    }
+    for (int attempt = 0; attempt < 400 && !lookForCars(1, attempt); attempt++) Sleep(4000);
+    watchFixed();
     logf("probe: done");
     for (int i = 0; i < 3; i++) Beep(880, 250), Sleep(150); // tells the driver it is over
     return 0;
