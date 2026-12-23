@@ -1,0 +1,5 @@
+build/
+join.key
+relay.host
+deploy/server.env
+*.log
