@@ -1,5 +1,7 @@
 # starsky-mp
 
+[Ελληνικά](README.el.md)
+
 Work in progress online multiplayer mod for the 2003 PC game Starsky & Hutch. A small plugin loads into the game and talks to a relay server, up to 8 players in a room.
 
 **Where it is now:** the network side works. The mod loads, connects, and sends and receives cars, tested with simulated cars. It does not read or spawn cars inside the real game yet, so you will not see other players on the road. What helps most right now is people who own the game checking that the mod loads and connects.
