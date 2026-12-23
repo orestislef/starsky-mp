@@ -23,13 +23,15 @@ foreach ($f in $serverExe, $hostExe, $asi) {
 
 $logDir = Join-Path $root "build\e2e\$Tag"
 New-Item -ItemType Directory -Force $logDir | Out-Null
-Remove-Item (Join-Path $logDir '*') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $logDir '*') -Recurse -Force -ErrorAction SilentlyContinue
 
 $srv = $null
 if (-not $Server) {
     $Server = "127.0.0.1:$Port"
     $env:SHMP_JOIN_KEY = (Get-Content (Join-Path $root 'join.key') -Raw).Trim()
-    $srv = Start-Process $serverExe -ArgumentList '-listen', $Server -PassThru -NoNewWindow `
+    $sentDir = Join-Path $logDir 'sent'
+    New-Item -ItemType Directory -Force $sentDir | Out-Null
+    $srv = Start-Process $serverExe -ArgumentList '-listen', $Server, '-logs', "`"$sentDir`"" -PassThru -NoNewWindow `
         -RedirectStandardError (Join-Path $logDir 'server.log')
     Remove-Item Env:SHMP_JOIN_KEY
 }
@@ -50,6 +52,17 @@ try {
         $code = $procs[$i - 1].ExitCode
         "player$i exit $code  " + (Get-Content (Join-Path $logDir "player$i.out") -Raw).Trim()
         if ($code -ne 0) { $failed++ }
+    }
+    if ($srv -and -not $ClientKey) {
+        # each player's log must have reached the relay unchanged
+        foreach ($i in 1..$Players) {
+            $sent = Get-ChildItem $sentDir -Filter "*_player${i}_*.log" | Get-Content -Raw
+            $own = (Get-Content (Join-Path $logDir "player$i.log") -Raw) -replace "`r`n", "`n"
+            if (-not $sent -or $sent -notmatch 'connected as player' -or -not $own.StartsWith($sent)) {
+                "player$i log did not reach the relay"
+                $failed++
+            }
+        }
     }
 }
 finally {
