@@ -24,7 +24,7 @@ namespace shmp {
 
 namespace {
 
-constexpr int kWatchRounds = 5;
+constexpr int kWatchRounds = 3;
 constexpr int kSamples = 80; // 8 seconds at 10 Hz
 constexpr int kTraceTicks = 35; // every second
 constexpr size_t kChunk = 1 << 20;

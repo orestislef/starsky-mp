@@ -2,6 +2,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -46,6 +48,22 @@ void logExeBuild() {
                nt->OptionalHeader.SizeOfImage, static_cast<const void*>(base));
 }
 
+#ifdef SHMP_PROBE
+// the build in the game folder does the update and then goes quiet. what it wrote about that is only in
+// the file, so repeat it here where it gets sent.
+void logUpdateLines(const std::wstring& path) {
+    FILE* f = _wfsopen(path.c_str(), L"r", _SH_DENYNO);
+    if (!f) return;
+    char line[512];
+    std::string lines[4];
+    int n = 0;
+    while (fgets(line, sizeof(line), f))
+        if (const char* u = strstr(line, " update: ")) lines[n++ % 4] = std::string(u + 1, strcspn(u + 1, "\r\n"));
+    fclose(f);
+    for (int i = n > 4 ? n - 4 : 0; i < n; i++) shmp::logf("earlier %s", lines[i % 4].c_str());
+}
+#endif
+
 DWORD WINAPI mainThread(LPVOID) {
     std::wstring dir = dirOf(modulePath(g_module));
 #ifdef SHMP_PROBE
@@ -69,6 +87,7 @@ DWORD WINAPI mainThread(LPVOID) {
 #ifdef SHMP_PROBE
     shmp::logf("test build %d", SHMP_DEV_BUILD);
     if (realGame && !fromUpdate && shmp::runNewerBuild()) return 0;
+    if (fromUpdate) logUpdateLines(dir + L"\\starsky_mp.log");
 #endif
     std::unique_ptr<shmp::IGame> game = realGame ? shmp::makeStarskyGame() : shmp::makeSimGame(cfg.name);
 
