@@ -29,7 +29,7 @@ if(EXISTS "${HOST_FILE}")
     file(STRINGS "${HOST_FILE}" RELAY_HOST LIMIT_COUNT 1)
 endif()
 
-add_library(starsky_mp SHARED
+set(MOD_SOURCES
     src/dllmain.cpp
     src/config.cpp
     src/log.cpp
@@ -38,11 +38,23 @@ add_library(starsky_mp SHARED
     src/game_sim.cpp
     src/game_starsky.cpp
 )
-set_target_properties(starsky_mp PROPERTIES PREFIX "" SUFFIX ".asi")
-target_link_libraries(starsky_mp PRIVATE ws2_32)
-target_compile_definitions(starsky_mp PRIVATE
-    "SHMP_JOIN_KEY=\"${JOIN_KEY}\""
-    "SHMP_RELAY_HOST=\"${RELAY_HOST}\"")
+add_library(starsky_mp SHARED ${MOD_SOURCES})
+# the test build: the same mod, plus a read only search for the cars in the game's memory, and it
+# gets newer test builds by itself, signed with the key that belongs to dev_update.pub
+file(STRINGS dev_update.pub UPDATE_KEY LIMIT_COUNT 1)
+file(STRINGS dev_build.txt DEV_BUILD LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS dev_update.pub dev_build.txt)
+add_library(starsky_mp_probe SHARED ${MOD_SOURCES} src/probe.cpp src/update.cpp)
+target_compile_definitions(starsky_mp_probe PRIVATE SHMP_PROBE
+    SHMP_DEV_BUILD=${DEV_BUILD} "SHMP_UPDATE_KEY=\"${UPDATE_KEY}\"")
+target_link_libraries(starsky_mp_probe PRIVATE winmm winhttp bcrypt shell32)
+foreach(mod starsky_mp starsky_mp_probe)
+    set_target_properties(${mod} PROPERTIES PREFIX "" SUFFIX ".asi")
+    target_link_libraries(${mod} PRIVATE ws2_32)
+    target_compile_definitions(${mod} PRIVATE
+        "SHMP_JOIN_KEY=\"${JOIN_KEY}\""
+        "SHMP_RELAY_HOST=\"${RELAY_HOST}\"")
+endforeach()
 
 add_executable(shmp_host test/host.cpp)
 

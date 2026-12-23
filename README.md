@@ -82,6 +82,12 @@ cd server
 go test ./...
 ```
 
+## The test build
+
+`starsky-mp-probe-setup.exe` in the [dev release](https://github.com/orestislef/starsky-mp/releases/tag/dev) is for people who help find the cars in the game's memory. It reads the memory of the game, never writes to it, and sends addresses and small dumps of the objects that move like cars to the server. It also downloads and runs the newest test build each time the game starts. Only builds signed with the project's key are accepted. Run the setup again and press "Remove the mod" to stop all of it.
+
+To build it with your own key, run `tools\publish_dev.ps1 -NewKey` first.
+
 ## Run a relay
 
 It is one small Go program in a container, about 1 MB of memory.

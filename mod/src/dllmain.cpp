@@ -8,6 +8,10 @@
 #include "config.h"
 #include "game.h"
 #include "log.h"
+#ifdef SHMP_PROBE
+#include "probe.h"
+#include "update.h"
+#endif
 #include "session.h"
 
 namespace {
@@ -44,6 +48,11 @@ void logExeBuild() {
 
 DWORD WINAPI mainThread(LPVOID) {
     std::wstring dir = dirOf(modulePath(g_module));
+#ifdef SHMP_PROBE
+    // a newer build loaded by the one in the game folder. it keeps its log and ini there too.
+    const bool fromUpdate = _wcsicmp(baseOf(modulePath(g_module)).c_str(), L"starsky_mp.asi") != 0;
+    if (fromUpdate) dir = dirOf(modulePath(nullptr));
+#endif
 
     wchar_t logOverride[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"SHMP_LOG", logOverride, MAX_PATH);
@@ -57,7 +66,15 @@ DWORD WINAPI mainThread(LPVOID) {
     logExeBuild();
     // the launcher sits in the same folder and may load the mod too. only the game itself plays.
     if (_wcsicmp(exe.c_str(), L"Starsky.exe") == 0) return 0;
+#ifdef SHMP_PROBE
+    shmp::logf("test build %d", SHMP_DEV_BUILD);
+    if (realGame && !fromUpdate && shmp::runNewerBuild()) return 0;
+#endif
     std::unique_ptr<shmp::IGame> game = realGame ? shmp::makeStarskyGame() : shmp::makeSimGame(cfg.name);
+
+#ifdef SHMP_PROBE
+    if (realGame) shmp::startProbe();
+#endif
 
     shmp::Session session(cfg, *game);
     g_session = &session;

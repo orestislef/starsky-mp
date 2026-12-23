@@ -38,6 +38,12 @@ const wchar_t kTitle[] = L"Starsky & Hutch online";
 const wchar_t* const kLoaderNames[] = {L"dinput8.dll", L"dsound.dll", L"winmm.dll", L"dinput.dll",
                                        L"d3d9.dll",    L"d3d8.dll",   L"ddraw.dll", L"version.dll"};
 
+#ifdef SHMP_PROBE
+const bool kProbe = true;
+#else
+const bool kProbe = false;
+#endif
+
 bool g_greek = true;
 
 const wchar_t* tr(const wchar_t* el, const wchar_t* en) { return g_greek ? el : en; }
@@ -317,6 +323,15 @@ DWORD removeMod(const std::wstring& exe) {
     return removeFile(dir + kLicenses);
 }
 
+// test builds the mod downloaded by itself. they are in the user's own folder, so not a job for the admin run.
+void removeDownloads() {
+    wchar_t local[MAX_PATH];
+    if (SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local) != S_OK) return;
+    const std::wstring dir = std::wstring(local) + L"\\starsky-mp";
+    for (const wchar_t* n : {L"dev.bin", L"starsky_mp_dev.dll", L"tries"}) removeFile(dir + L"\\" + n);
+    RemoveDirectoryW(dir.c_str());
+}
+
 // tries as the normal user, asks for admin only if the folder needs it. the game is then
 // started from here and not as admin.
 DWORD runAction(const wchar_t* action, const std::wstring& exe) {
@@ -495,7 +510,14 @@ int ask(const std::wstring& head, const std::wstring& text, const std::vector<TA
     c.pszMainIcon = icon;
     c.pszMainInstruction = head.c_str();
     c.pszContent = text.c_str();
-    c.pszFooter = tr(L"Στέλνει στον server του mod ένα μικρό αρχείο με το τι έγινε, για να βρίσκουμε τα λάθη.",
+    c.pszFooter = kProbe ? tr(L"Δοκιμαστική έκδοση: διαβάζει τη μνήμη του παιχνιδιού για να βρει τα αυτοκίνητα και στέλνει "
+                              L"ό,τι βρει στον server του mod. Όποτε ανοίγεις το παιχνίδι, κατεβάζει και τρέχει μόνη της "
+                              L"την πιο νέα δοκιμαστική έκδοση από αυτόν που φτιάχνει το mod. Δεν στέλνει αρχεία σου. "
+                              L"Σταματάει με «Αφαίρεση του mod».",
+                              L"Test version: reads the game's memory to find the cars and sends what it finds to the "
+                              L"mod's server. Each time you open the game it downloads and runs the newest test version "
+                              L"from the maker of the mod. It does not send your files. \"Remove the mod\" stops it.")
+                         : tr(L"Στέλνει στον server του mod ένα μικρό αρχείο με το τι έγινε, για να βρίσκουμε τα λάθη.",
                      L"Sends the mod's server a small log of what happened, so we can find problems.");
     c.pButtons = buttons.data();
     c.cButtons = static_cast<UINT>(buttons.size());
@@ -655,13 +677,20 @@ void showWindows() {
             logf("setup: %s ok", pressed == kInstall ? "install" : "remove");
             logGame(exe);
             if (pressed == kRemove) {
+                removeDownloads();
                 ask(tr(L"Το mod αφαιρέθηκε", L"The mod is removed"), L"", {});
                 return;
             }
             std::vector<TASKDIALOG_BUTTON> end = {{kPlay, tr(L"Άνοιξε το παιχνίδι", L"Start the game")},
                                                   {IDCANCEL, tr(L"Όχι τώρα", L"Not now")}};
             if (ask(tr(L"Έτοιμο! Να ανοίξω το παιχνίδι;", L"Done! Start the game?"),
-                    tr(L"Άφησέ το ανοιχτό τουλάχιστον μισό λεπτό, για να δούμε αν συνδέεται.\n\n"
+                    kProbe ? tr(L"1. Μπες σε αποστολή και οδήγα συνέχεια, με στροφές.\n"
+                                L"2. Κάθε ένα λεπτό περίπου σταμάτα τελείως για 10 δευτερόλεπτα.\n"
+                                L"3. Συνέχισε μέχρι να ακούσεις τρία μπιπ, γύρω στα 5 λεπτά. Μετά κλείσ' το.",
+                                L"1. Start a mission and keep driving, with turns.\n"
+                                L"2. About once a minute stop completely for 10 seconds.\n"
+                                L"3. Go on until you hear three beeps, about 5 minutes. Then close it.")
+                           : tr(L"Άφησέ το ανοιχτό τουλάχιστον μισό λεπτό, για να δούμε αν συνδέεται.\n\n"
                        L"Δεν θα δεις άλλους παίκτες ακόμα, αυτό δεν είναι έτοιμο.",
                        L"Leave it open for at least half a minute, so we can see if it connects.\n\n"
                        L"You will not see other players yet, that part is not ready."),
@@ -691,7 +720,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (argc == 3 && wcscmp(argv[1], L"--install") == 0) return static_cast<int>(install(argv[2]));
     if (argc == 3 && wcscmp(argv[1], L"--remove") == 0) return static_cast<int>(removeMod(argv[2]));
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-    logf("starsky-mp-setup %s", SETUP_VERSION);
+    logf("starsky-mp-setup %s%s", SETUP_VERSION, kProbe ? " probe" : "");
     logWindows();
     {
         wchar_t self[MAX_PATH];
