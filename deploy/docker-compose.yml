@@ -9,6 +9,9 @@ services:
       SHMP_JOIN_KEY: ${SHMP_JOIN_KEY:?missing, deploy.sh writes it to .env}
     ports:
       - "0.0.0.0:27015:27015/udp"
+    command: ["-logs", "/logs"]
+    volumes:
+      - ./logs:/logs
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
