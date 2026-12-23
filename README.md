@@ -14,11 +14,22 @@ Work in progress online multiplayer mod for the 2003 PC game Starsky & Hutch. A 
 
 You need your own copy of the PC game. No game files are included here.
 
+1. Download [starsky-mp-setup.exe](https://github.com/orestislef/starsky-mp/releases/latest/download/starsky-mp-setup.exe) and run it. It opens in Greek, press "English" to switch. It is not signed, so Windows may warn about it: "More info", then "Run anyway".
+2. Press "Install". It finds the game by itself, or you point it to `StarskyPC.exe`. It asks for admin only if the game folder needs it.
+3. Start the game, wait half a minute, close it.
+4. Open `starsky_mp.log` in the game folder.
+
+The setup holds the mod and [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader), and changes no game files. Run it again to remove the mod.
+
+### By hand
+
 1. Download `starsky-mp.zip` from [Releases](https://github.com/orestislef/starsky-mp/releases/latest) and unzip it.
 2. Download `dinput8-Win32.zip` from [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/tag/Win32-latest). It has to be the Win32 one, the game is 32-bit.
 3. Put `dinput8.dll` and `starsky_mp.asi` in the game folder, next to `StarskyPC.exe`.
 4. Start the game, wait half a minute, close it.
 5. Open `starsky_mp.log` in the same folder.
+
+### What the log says
 
 There is nothing to type in, the server is already set in the download. A good log looks like this:
 
@@ -40,7 +51,7 @@ If it did not connect, please [open an issue](https://github.com/orestislef/star
 - **No log file.** The loader did not start. Rename `dinput8.dll` to `dsound.dll` or `winmm.dll` and try again. If the game is under `Program Files`, also look in `%LOCALAPPDATA%\VirtualStore`, Windows may have put the log there.
 - **Log says loaded but never connected.** A firewall is blocking UDP port 27015 out, or the server is down.
 - **Rejected, reason 3.** Your download is old, get the latest one.
-- **To remove it,** delete the two files.
+- **To remove it,** run the setup again and press "Remove the mod", or delete the two files if you put them there by hand.
 
 To change your name or room, put `starsky_mp.ini` from the zip next to the `.asi` and edit it. Players only see others in the same room.
 
@@ -52,7 +63,7 @@ Needs Windows, Visual Studio 2022 with the C++ tools, and Go 1.24 or newer.
 build.bat
 ```
 
-This makes `build\mod\starsky_mp.asi`, a test host, and the relay server. The first build also creates `join.key`, a random key that goes into the mod. The relay only lets in mods built with the same key. It keeps strangers out, it is not real security, anyone with the `.asi` can dig it out.
+This makes `build\mod\starsky_mp.asi`, `build\mod\starsky-mp-setup.exe`, a test host, and the relay server. The first build downloads the ASI loader that goes into the setup. The first build also creates `join.key`, a random key that goes into the mod. The relay only lets in mods built with the same key. It keeps strangers out, it is not real security, anyone with the `.asi` can dig it out.
 
 To point the mod at your own server, put its address in a file named `relay.host` before building. Without it the mod connects to `127.0.0.1`.
 
@@ -99,6 +110,7 @@ bash deploy/deploy.sh remove
 ## How it works
 
 - `mod/` is the plugin, C++17. It sends the car 20 times a second and draws the others 100 ms in the past, so movement stays smooth between packets.
+- `installer/` is the setup, one exe with the mod and the loader inside.
 - `server/` is the relay. It passes cars between the players of a room and knows nothing about the game.
 - `mod/src/game.h` is the only door between the network code and the game. `game_sim.cpp` is the fake car, `game_starsky.cpp` is the real game and still empty.
 
@@ -113,7 +125,7 @@ If you know your way around a disassembler, `mod/src/starsky_addrs.h` is the pla
 
 ## Credits
 
-The first known addresses come from [SimoMett/Starsky-and-Hutch-addons](https://github.com/SimoMett/Starsky-and-Hutch-addons).
+The first known addresses come from [SimoMett/Starsky-and-Hutch-addons](https://github.com/SimoMett/Starsky-and-Hutch-addons). The setup includes [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) by ThirteenAG, MIT license.
 
 This is a fan project. It is not affiliated with the makers or owners of Starsky & Hutch.
 
