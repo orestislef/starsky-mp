@@ -6,8 +6,8 @@ LOADER   RCDATA "@LOADER_FILE@"
 LICENSES RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/licenses.txt"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,1,2,0
-PRODUCTVERSION 0,1,2,0
+FILEVERSION @SETUP_VERSION_COMMAS@,0
+PRODUCTVERSION @SETUP_VERSION_COMMAS@,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -17,9 +17,9 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "orestislef"
             VALUE "FileDescription", "starsky-mp installer"
-            VALUE "FileVersion", "0.1.2"
+            VALUE "FileVersion", "@SETUP_VERSION@"
             VALUE "ProductName", "starsky-mp"
-            VALUE "ProductVersion", "0.1.2"
+            VALUE "ProductVersion", "@SETUP_VERSION@"
             VALUE "OriginalFilename", "starsky-mp-setup.exe"
         END
     END

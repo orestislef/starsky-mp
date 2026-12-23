@@ -3,6 +3,9 @@
 // without arguments it shows its windows, greek first, english is one click away.
 // --install <StarskyPC.exe> and --remove <StarskyPC.exe> do the file work with no windows and return a
 // win32 error code. the program starts itself again as admin with these when the folder needs it.
+//
+// what happened, errors too, goes to the relay as a log, the same way the mod sends its own.
+// sendlog=0 in a starsky_mp.ini next to the setup turns that off.
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -10,11 +13,18 @@
 #include <shobjidl.h>
 #include <tlhelp32.h>
 
-#include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <deque>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "config.h"
+#include "log.h"
+#include "session.h"
+
+using shmp::logf;
 
 namespace {
 
@@ -30,6 +40,64 @@ const wchar_t* const kLoaderNames[] = {L"dinput8.dll", L"dsound.dll", L"winmm.dl
 bool g_greek = true;
 
 const wchar_t* tr(const wchar_t* el, const wchar_t* en) { return g_greek ? el : en; }
+
+// ---- log ----
+
+std::string utf8(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+// a path for the log, without the name of the windows user
+std::string logPath(const std::wstring& path) {
+    wchar_t home[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+    if (n > 0 && n < MAX_PATH && _wcsnicmp(path.c_str(), home, n) == 0) return "~" + utf8(path.substr(n));
+    // some other user's folder
+    const wchar_t users[] = L":\\Users\\";
+    const size_t len = wcslen(users);
+    if (path.size() > len + 1 && _wcsnicmp(path.c_str() + 1, users, len) == 0) {
+        size_t end = path.find(L'\\', len + 1);
+        return "~" + (end == std::wstring::npos ? std::string() : utf8(path.substr(end)));
+    }
+    return utf8(path);
+}
+
+struct NoGame : shmp::IGame {
+    const char* name() const override { return "setup"; }
+    bool readLocal(shmp::CarState&) override { return false; }
+    void applyRemote(uint8_t, const shmp::CarState&) override {}
+    void removeRemote(uint8_t) override {}
+};
+
+// sends the log while the setup runs, in a room of its own so it never takes a player's place
+class Reporter {
+public:
+    explicit Reporter(shmp::Config cfg) : session_(roomOfOwn(cfg), game_) {
+        if (cfg.sendLog) thread_ = std::thread([this] { session_.run(stop_); });
+    }
+    ~Reporter() {
+        if (!thread_.joinable()) return;
+        // the last lines need a moment to get there. without a connection do not hold the user up.
+        for (int i = 0; i < 60 && session_.logSent() < shmp::logSize(); i++) Sleep(50);
+        stop_ = true;
+        thread_.join();
+    }
+
+private:
+    static shmp::Config& roomOfOwn(shmp::Config& cfg) {
+        cfg.room = "setup-" + std::to_string(GetTickCount() ^ GetCurrentProcessId());
+        cfg.name = "setup";
+        return cfg;
+    }
+
+    NoGame game_;
+    shmp::Session session_;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
 
 // ---- files ----
 
@@ -144,16 +212,43 @@ bool isGame(const std::wstring& exe) {
     return _wcsicmp(baseOf(exe).c_str(), kGame) == 0 && readFile(exe, f) && readExe(f, imports);
 }
 
-bool gameRunning() {
+DWORD gamePid() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return false;
+    if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W e;
     e.dwSize = sizeof(e);
-    bool found = false;
-    for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e))
-        found = _wcsicmp(e.szExeFile, kGame) == 0;
+    DWORD pid = 0;
+    for (BOOL ok = Process32FirstW(snap, &e); ok && !pid; ok = Process32NextW(snap, &e))
+        if (_wcsicmp(e.szExeFile, kGame) == 0) pid = e.th32ProcessID;
     CloseHandle(snap);
-    return found;
+    return pid;
+}
+
+// which build of the game this is and what sits in its folder, for the log
+void logGame(const std::wstring& exe) {
+    std::string f;
+    std::vector<std::string> imports;
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS32 nt;
+    logf("game: %s", logPath(exe).c_str());
+    if (!readFile(exe, f) || !readExe(f, imports) || !readAt(f, 0, dos) ||
+        !readAt(f, static_cast<size_t>(dos.e_lfanew), nt)) {
+        logf("game: cannot read the exe");
+        return;
+    }
+    logf("game: timestamp %08lx image size %08lx file size %zu", nt.FileHeader.TimeDateStamp,
+         nt.OptionalHeader.SizeOfImage, f.size());
+    std::string list;
+    for (const auto& i : imports) list += " " + i;
+    logf("game: imports%s", list.c_str());
+    for (const wchar_t* n : kLoaderNames) {
+        std::string have;
+        if (!isFile(dirOf(exe) + L"\\" + n)) continue;
+        readFile(dirOf(exe) + L"\\" + n, have);
+        bool loader = have.find("IsUltimateASILoader") != std::string::npos;
+        logf("game: folder has %ls, %zu bytes, %s", n, have.size(), loader ? "asi loader" : "something else");
+    }
+    logf("game: folder %s the mod", isFile(dirOf(exe) + L"\\" + kAsi) ? "has" : "does not have");
 }
 
 // ---- install and remove ----
@@ -216,6 +311,7 @@ DWORD removeMod(const std::wstring& exe) {
 DWORD runAction(const wchar_t* action, const std::wstring& exe) {
     DWORD err = wcscmp(action, L"--install") == 0 ? install(exe) : removeMod(exe);
     if (err != ERROR_ACCESS_DENIED) return err;
+    logf("setup: the folder needs admin, asking");
 
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -239,30 +335,41 @@ DWORD runAction(const wchar_t* action, const std::wstring& exe) {
 class Finder {
 public:
     std::wstring find() {
+        ULONGLONG start = GetTickCount64();
+        search();
+        if (found_.empty()) logf("setup: game not found, searched %llu ms", GetTickCount64() - start);
+        else logf("setup: game found by %s in %llu ms", how_, GetTickCount64() - start);
+        return found_;
+    }
+
+private:
+    std::wstring found_;
+    const char* how_ = "own folder";
+    ULONGLONG end_ = GetTickCount64() + 10000; // then the user picks the file
+
+    void search() {
         wchar_t self[MAX_PATH];
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        if (tryDir(dirOf(self))) return found_;
+        if (tryDir(dirOf(self))) return;
+        how_ = "shortcut";
 
         for (int id : {CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY, CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS}) {
             wchar_t dir[MAX_PATH];
-            if (SHGetFolderPathW(nullptr, id, nullptr, 0, dir) == S_OK && walk(dir, 4, true)) return found_;
+            if (SHGetFolderPathW(nullptr, id, nullptr, 0, dir) == S_OK && walk(dir, 4, true)) return;
         }
+        how_ = "registry";
         if (uninstallEntries(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY) ||
             uninstallEntries(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY) || uninstallEntries(HKEY_CURRENT_USER, 0))
-            return found_;
+            return;
+        how_ = "disk search";
 
         DWORD drives = GetLogicalDrives();
         for (int i = 0; i < 26; i++) {
             wchar_t root[] = {static_cast<wchar_t>(L'A' + i), L':', L'\\', 0};
             if ((drives >> i & 1) && GetDriveTypeW(root) == DRIVE_FIXED && walk(std::wstring(root, 2), 4, false))
-                return found_;
+                return;
         }
-        return {};
     }
-
-private:
-    std::wstring found_;
-    ULONGLONG end_ = GetTickCount64() + 10000; // then the user picks the file
 
     bool tryDir(std::wstring dir) {
         while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'"')) dir.pop_back();
@@ -377,6 +484,8 @@ int ask(const std::wstring& head, const std::wstring& text, const std::vector<TA
     c.pszMainIcon = icon;
     c.pszMainInstruction = head.c_str();
     c.pszContent = text.c_str();
+    c.pszFooter = tr(L"Στέλνει στον server του mod ένα μικρό αρχείο με το τι έγινε, για να βρίσκουμε τα λάθη.",
+                     L"Sends the mod's server a small log of what happened, so we can find problems.");
     c.pButtons = buttons.data();
     c.cButtons = static_cast<UINT>(buttons.size());
     int pressed = IDCANCEL;
@@ -385,6 +494,7 @@ int ask(const std::wstring& head, const std::wstring& text, const std::vector<TA
 }
 
 void showError(DWORD err) {
+    logf("setup: failed, error %lu", err);
     std::wstring text;
     switch (err) {
     case ERROR_CANCELLED:
@@ -411,6 +521,42 @@ void showError(DWORD err) {
     ask(tr(L"Κάτι δεν πήγε καλά", L"Something went wrong"), text, {}, TD_ERROR_ICON);
 }
 
+bool hasModule(DWORD pid, const wchar_t* name) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W m;
+    m.dwSize = sizeof(m);
+    bool found = false;
+    for (BOOL ok = Module32FirstW(snap, &m); ok && !found; ok = Module32NextW(snap, &m))
+        found = _wcsicmp(m.szModule, name) == 0;
+    CloseHandle(snap);
+    return found;
+}
+
+// stays around for the game's first 40 seconds with no window. a mod that never loaded cannot
+// report that itself, and neither can a game that crashed.
+void watchGame() {
+    ULONGLONG start = GetTickCount64();
+    bool seen = false, loaded = false;
+    while (GetTickCount64() - start < 40000) {
+        Sleep(250);
+        unsigned long long ms = GetTickCount64() - start;
+        DWORD pid = gamePid();
+        if (pid && !seen) logf("game: running after %llu ms", ms);
+        if (!pid && seen) {
+            logf("game: closed after %llu ms, mod %s", ms, loaded ? "was loaded" : "was never loaded");
+            return;
+        }
+        seen = pid != 0;
+        if (pid && !loaded && hasModule(pid, kAsi)) {
+            loaded = true;
+            logf("game: mod loaded after %llu ms", ms);
+        }
+    }
+    logf("game: after 40 s %s, mod %s", seen ? "still running" : "never seen running",
+         loaded ? "loaded" : "NOT loaded");
+}
+
 void startGame(const std::wstring& exe) {
     std::wstring dir = dirOf(exe);
     SHELLEXECUTEINFOW s = {sizeof(s)};
@@ -418,11 +564,17 @@ void startGame(const std::wstring& exe) {
     s.lpFile = exe.c_str();
     s.lpDirectory = dir.c_str();
     s.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&s)) showError(GetLastError());
+    if (!ShellExecuteExW(&s)) {
+        showError(GetLastError());
+        return;
+    }
+    logf("setup: game started");
+    watchGame();
 }
 
 void showWindows() {
     std::wstring exe = Finder().find();
+    if (!exe.empty()) logGame(exe);
     for (;;) {
         bool installed = !exe.empty() && isFile(dirOf(exe) + L"\\" + kAsi);
         std::vector<TASKDIALOG_BUTTON> b;
@@ -446,21 +598,31 @@ void showWindows() {
         } else if (pressed == kPick) {
             std::wstring picked = pickGame();
             if (picked.empty()) continue;
-            if (isGame(picked)) exe = picked;
-            else ask(tr(L"Δεν είναι αυτό το αρχείο", L"That is not the file"),
+            if (isGame(picked)) {
+                exe = picked;
+                logf("setup: game picked by hand");
+                logGame(exe);
+                continue;
+            }
+            logf("setup: picked a wrong file, %s", logPath(picked).c_str());
+            ask(tr(L"Δεν είναι αυτό το αρχείο", L"That is not the file"),
                      tr(L"Χρειάζομαι το StarskyPC.exe του παιχνιδιού.", L"I need the game's StarskyPC.exe."), {},
                      TD_WARNING_ICON);
         } else if (pressed == kInstall || pressed == kRemove) {
-            if (gameRunning()) {
+            if (gamePid()) {
+                logf("setup: game is running, not touching it");
                 ask(tr(L"Το παιχνίδι είναι ανοιχτό", L"The game is running"),
                     tr(L"Κλείσε το και ξαναδοκίμασε.", L"Close it and try again."), {}, TD_WARNING_ICON);
                 continue;
             }
+            logf("setup: %s", pressed == kInstall ? "install" : "remove");
             DWORD err = runAction(pressed == kInstall ? L"--install" : L"--remove", exe);
             if (err) {
                 showError(err);
                 continue;
             }
+            logf("setup: %s ok", pressed == kInstall ? "install" : "remove");
+            logGame(exe);
             if (pressed == kRemove) {
                 ask(tr(L"Το mod αφαιρέθηκε", L"The mod is removed"), L"", {});
                 return;
@@ -481,6 +643,15 @@ void showWindows() {
     }
 }
 
+void logWindows() {
+    // GetVersionEx answers windows 8 to programs without a compatibility manifest
+    typedef LONG(WINAPI * Fn)(OSVERSIONINFOW*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    Fn fn = ntdll ? reinterpret_cast<Fn>(GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+    OSVERSIONINFOW v = {sizeof(v)};
+    if (fn && fn(&v) == 0) logf("windows %lu.%lu.%lu", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -489,7 +660,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (argc == 3 && wcscmp(argv[1], L"--install") == 0) return static_cast<int>(install(argv[2]));
     if (argc == 3 && wcscmp(argv[1], L"--remove") == 0) return static_cast<int>(removeMod(argv[2]));
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-    showWindows();
+    logf("starsky-mp-setup %s", SETUP_VERSION);
+    logWindows();
+    {
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        Reporter reporter(shmp::loadConfig(dirOf(self) + L"\\starsky_mp.ini"));
+        showWindows();
+        logf("setup: closed");
+    }
     CoUninitialize();
     return 0;
 }

@@ -19,6 +19,7 @@ public:
     void run(const std::atomic<bool>& stop);
 
     bool connected() const { return connected_.load(); }
+    uint32_t logSent() const { return logSent_.load(); } // bytes of the log the server has
     int remoteCount();
     bool remotePos(int id, float out[3]);
 
@@ -57,7 +58,7 @@ private:
     int64_t nextPing_ = 0;
     int64_t nextState_ = 0;
     int64_t nextLog_ = 0;
-    uint32_t logSent_ = 0; // how much of the log the server has
+    std::atomic<uint32_t> logSent_{0};
     int logTries_ = 0;
 
     std::mutex mu_; // guards remotes_

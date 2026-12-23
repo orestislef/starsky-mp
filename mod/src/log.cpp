@@ -47,4 +47,9 @@ int logRead(size_t offset, char* buf, int cap) {
     return static_cast<int>(g_run.copy(buf, static_cast<size_t>(cap), offset));
 }
 
+size_t logSize() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_run.size();
+}
+
 } // namespace shmp
