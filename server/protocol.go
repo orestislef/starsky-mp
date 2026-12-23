@@ -21,6 +21,8 @@ const (
 	tPong    = 7
 	tBye     = 8
 	tReject  = 9
+	tLog     = 10
+	tLogAck  = 11
 )
 
 const (
@@ -38,6 +40,8 @@ const (
 	helloRoomOff   = hdrLen + keyLen
 	helloNameOff   = helloRoomOff + nameLen
 	statePlayerOff = hdrLen
+	logDataOff     = hdrLen + 4 // after the offset
+	maxLogChunk    = 256
 )
 
 func packet(msgType byte, payload ...byte) []byte {

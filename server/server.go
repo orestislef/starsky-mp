@@ -19,6 +19,8 @@ type client struct {
 	name     [nameLen]byte
 	room     *room
 	lastSeen time.Time
+	logFile  string
+	logSize  int
 }
 
 type room struct {
@@ -40,6 +42,7 @@ type Server struct {
 	conn    *net.UDPConn
 	timeout time.Duration
 	key     [keyLen]byte
+	logDir  string // where player logs go, empty to not keep them. set before Serve.
 	done    chan struct{}
 
 	mu      sync.Mutex
@@ -154,6 +157,11 @@ func (s *Server) handle(p []byte, from netip.AddrPort) {
 			return
 		}
 		s.send(c.addr, packet(tPong, p[hdrLen:]...))
+	case tLog:
+		if c == nil || len(p) <= logDataOff || len(p) > logDataOff+maxLogChunk {
+			return
+		}
+		s.takeLog(c, p)
 	case tBye:
 		if c != nil {
 			s.drop(c, "left")
