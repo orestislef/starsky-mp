@@ -31,7 +31,9 @@ session: connected as player 0
 
 If two people have the game open at the same time, each log also says the other one joined.
 
-Please [open an issue](https://github.com/orestislef/starsky-mp/issues) with the log, whether it worked or not. The `exe build` line matters, it tells which version of the game you have.
+Once connected, the mod sends this log to the server by itself, so there is nothing to send. It holds what you see in the file: times, the player names and room, the name of the game's exe and which build it is. To turn that off, set `sendlog=0` in `starsky_mp.ini`.
+
+If it did not connect, please [open an issue](https://github.com/orestislef/starsky-mp/issues) with the log.
 
 ### If something is off
 
@@ -78,7 +80,13 @@ cp deploy/server.env.example deploy/server.env   # fill in your server
 bash deploy/deploy.sh
 ```
 
-Open UDP port 27015 on the server. To remove everything again:
+Open UDP port 27015 on the server. The logs players send land in `/opt/starsky-mp/logs`, the newest 200 are kept. To read the last ones:
+
+```bash
+bash deploy/deploy.sh logs
+```
+
+To remove everything again, logs too:
 
 ```bash
 bash deploy/deploy.sh remove
