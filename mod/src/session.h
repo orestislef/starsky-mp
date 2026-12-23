@@ -40,6 +40,7 @@ private:
     void pump(int64_t now);
     void onPacket(const uint8_t* p, int n, int64_t now);
     void tickSend(int64_t now);
+    void tickLog(int64_t now);
     void applyRemotes(int64_t now);
     void dropRemote(int id);
     void dropAll();
@@ -55,6 +56,9 @@ private:
     int64_t nextHello_ = 0;
     int64_t nextPing_ = 0;
     int64_t nextState_ = 0;
+    int64_t nextLog_ = 0;
+    uint32_t logSent_ = 0; // how much of the log the server has
+    int logTries_ = 0;
 
     std::mutex mu_; // guards remotes_
     Remote remotes_[kMaxPlayers];

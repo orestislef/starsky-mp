@@ -10,6 +10,7 @@ constexpr uint8_t kVersion = 2;
 constexpr int kMaxPlayers = 8;
 constexpr int kNameLen = 16;
 constexpr int kKeyLen = 32;
+constexpr int kMaxLogChunk = 256;
 
 enum MsgType : uint8_t {
     Hello = 1,   // client -> server: join a room
@@ -21,6 +22,8 @@ enum MsgType : uint8_t {
     Pong = 7,    // server -> client, echoes timeMs
     Bye = 8,     // client -> server: leaving
     Reject = 9,  // server -> client: see RejectReason
+    Log = 10,    // client -> server: a piece of the mod log
+    LogAck = 11, // server -> client: the offset it wants next
 };
 
 enum RejectReason : uint8_t {
@@ -96,6 +99,17 @@ struct MsgReject {
     uint8_t reason;
 };
 
+struct MsgLog { // followed on the wire by only as much data as there is
+    Header h;
+    uint32_t offset;
+    char data[kMaxLogChunk];
+};
+
+struct MsgLogAck {
+    Header h;
+    uint32_t next;
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(Header) == 4, "wire size");
@@ -104,6 +118,8 @@ static_assert(sizeof(MsgHello) == 68, "wire size");
 static_assert(sizeof(MsgState) == 55, "wire size");
 static_assert(sizeof(MsgJoin) == 21, "wire size");
 static_assert(sizeof(MsgPing) == 8, "wire size");
+static_assert(sizeof(MsgLog) == 8 + kMaxLogChunk, "wire size");
+static_assert(sizeof(MsgLogAck) == 8, "wire size");
 
 inline Header makeHeader(MsgType t) { return Header{kMagic, kVersion, static_cast<uint8_t>(t)}; }
 

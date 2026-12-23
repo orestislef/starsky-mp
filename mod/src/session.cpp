@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 #include "log.h"
@@ -18,6 +19,8 @@ constexpr int64_t kPingIntervalMs = 1000;
 constexpr int64_t kStateIntervalMs = 50;  // 20 Hz
 constexpr int64_t kServerSilenceMs = 5000;
 constexpr int64_t kInterpDelayMs = 100;   // render remotes this far in the past
+constexpr int64_t kLogRetryMs = 1000;
+constexpr int kLogMaxTries = 10;          // then the server does not want it
 constexpr float kMaxExtrapolation = 1.25f;
 
 int64_t nowMs() {
@@ -69,6 +72,7 @@ void Session::run(const std::atomic<bool>& stop) {
         int64_t now = nowMs();
         pump(now);
         tickSend(now);
+        tickLog(now);
         applyRemotes(now);
         Sleep(5);
     }
@@ -110,6 +114,9 @@ void Session::onPacket(const uint8_t* p, int n, int64_t now) {
             connected_ = true;
             nextPing_ = now;
             nextState_ = now;
+            nextLog_ = now;
+            logSent_ = 0;
+            logTries_ = 0;
             logf("session: connected as player %d", myId_);
         }
         break;
@@ -163,6 +170,17 @@ void Session::onPacket(const uint8_t* p, int n, int64_t now) {
         r.snaps++;
         break;
     }
+    case LogAck: {
+        if (n != sizeof(MsgLogAck)) return;
+        MsgLogAck m;
+        std::memcpy(&m, p, sizeof(m));
+        if (m.next > logSent_) {
+            logSent_ = m.next;
+            logTries_ = 0;
+            nextLog_ = now;
+        }
+        break;
+    }
     default:
         break; // Pong only needs the lastRx_ update above
     }
@@ -207,6 +225,19 @@ void Session::tickSend(int64_t now) {
             net_.send(&m, sizeof(m));
         }
     }
+}
+
+// one chunk at a time, repeated until the server has it
+void Session::tickLog(int64_t now) {
+    if (!cfg_.sendLog || !connected_.load() || now < nextLog_ || logTries_ >= kLogMaxTries) return;
+    MsgLog m;
+    int n = logRead(logSent_, m.data, sizeof(m.data));
+    if (n == 0) return;
+    m.h = makeHeader(Log);
+    m.offset = logSent_;
+    net_.send(&m, static_cast<int>(offsetof(MsgLog, data)) + n);
+    nextLog_ = now + kLogRetryMs;
+    logTries_++;
 }
 
 void Session::applyRemotes(int64_t now) {

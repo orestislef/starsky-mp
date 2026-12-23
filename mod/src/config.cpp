@@ -47,6 +47,8 @@ Config loadConfig(const std::wstring& iniPath) {
     c.room = iniString(iniPath, L"room", c.room);
     c.name = iniString(iniPath, L"name", c.name);
 
+    c.sendLog = GetPrivateProfileIntW(L"net", L"sendlog", 1, iniPath.c_str()) != 0;
+
     std::string v;
     if (env("SHMP_SERVER", v)) splitHostPort(v, c);
     if (env("SHMP_ROOM", v)) c.room = v;

@@ -8,6 +8,7 @@ struct Config {
     int port = 27015;
     std::string room = "default";
     std::string name = "player";
+    bool sendLog = true; // send this mod's own log to the relay
     std::string key = SHMP_JOIN_KEY; // baked in at build time from join.key
 };
 
