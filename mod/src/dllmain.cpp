@@ -55,6 +55,8 @@ DWORD WINAPI mainThread(LPVOID) {
     bool realGame = _wcsicmp(exe.c_str(), L"StarskyPC.exe") == 0;
     shmp::logf("starsky_mp loaded into %ls", exe.c_str());
     logExeBuild();
+    // the launcher sits in the same folder and may load the mod too. only the game itself plays.
+    if (_wcsicmp(exe.c_str(), L"Starsky.exe") == 0) return 0;
     std::unique_ptr<shmp::IGame> game = realGame ? shmp::makeStarskyGame() : shmp::makeSimGame(cfg.name);
 
     shmp::Session session(cfg, *game);

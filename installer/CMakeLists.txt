@@ -1,6 +1,6 @@
 # starsky-mp-setup.exe: one file that holds the mod and the asi loader and puts them in the game folder.
 # the loader is pinned to one release and checked by hash.
-set(SETUP_VERSION 0.1.3) # same as the release
+set(SETUP_VERSION 0.1.4) # same as the release
 string(REPLACE "." "," SETUP_VERSION_COMMAS ${SETUP_VERSION})
 
 set(LOADER_ZIP "${CMAKE_BINARY_DIR}/loader-10.1.4.zip")

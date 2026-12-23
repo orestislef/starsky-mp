@@ -16,10 +16,10 @@ You need your own copy of the PC game. No game files are included here.
 
 1. Download [starsky-mp-setup.exe](https://github.com/orestislef/starsky-mp/releases/latest/download/starsky-mp-setup.exe) and run it. It opens in Greek, press "English" to switch. It is not signed, so Windows may warn about it: "More info", then "Run anyway".
 2. Press "Install". It finds the game by itself, or you point it to `StarskyPC.exe`. It asks for admin only if the game folder needs it.
-3. Start the game, wait half a minute, close it.
+3. Start the game from the setup or its own shortcut (not `StarskyPC.exe` directly), wait a minute, close it.
 4. Open `starsky_mp.log` in the game folder.
 
-The setup holds the mod and [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader), and changes no game files. Run it again to remove the mod. It also sends the server a small log: Windows version, where the game is (without your user name), which build it is, any error, and whether the mod loaded in the first 40 seconds. A `starsky_mp.ini` with `sendlog=0` next to the setup turns that off.
+The setup holds the mod and [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader), and changes no game files. Run it again to remove the mod. It also sends the server a small log: Windows version, where the game is (without your user name), which build it is, any error, and whether the game started and the mod loaded. A `starsky_mp.ini` with `sendlog=0` next to the setup turns that off.
 
 ### By hand
 

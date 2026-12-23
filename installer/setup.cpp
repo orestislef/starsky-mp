@@ -29,6 +29,7 @@ using shmp::logf;
 namespace {
 
 const wchar_t kGame[] = L"StarskyPC.exe";
+const wchar_t kLauncher[] = L"Starsky.exe";
 const wchar_t kAsi[] = L"starsky_mp.asi";
 const wchar_t kLicenses[] = L"starsky_mp_licenses.txt";
 const wchar_t kTitle[] = L"Starsky & Hutch online";
@@ -247,6 +248,16 @@ void logGame(const std::wstring& exe) {
         readFile(dirOf(exe) + L"\\" + n, have);
         bool loader = have.find("IsUltimateASILoader") != std::string::npos;
         logf("game: folder has %ls, %zu bytes, %s", n, have.size(), loader ? "asi loader" : "something else");
+    }
+    std::string l;
+    std::vector<std::string> li;
+    if (readFile(dirOf(exe) + L"\\" + kLauncher, l)) {
+        readExe(l, li);
+        list.clear();
+        for (const auto& i : li) list += " " + i;
+        logf("game: launcher file size %zu imports%s", l.size(), list.c_str());
+    } else {
+        logf("game: no launcher");
     }
     logf("game: folder %s the mod", isFile(dirOf(exe) + L"\\" + kAsi) ? "has" : "does not have");
 }
@@ -533,42 +544,62 @@ bool hasModule(DWORD pid, const wchar_t* name) {
     return found;
 }
 
-// stays around for the game's first 40 seconds with no window. a mod that never loaded cannot
-// report that itself, and neither can a game that crashed.
+// stays around with no window until the game had its first 40 seconds. a mod that never loaded
+// cannot report that itself, and neither can a game that crashed. the launcher may wait for a click,
+// so the game gets three minutes to show up.
 void watchGame() {
-    ULONGLONG start = GetTickCount64();
+    const ULONGLONG start = GetTickCount64();
+    ULONGLONG end = start + 180000;
+    DWORD pid = 0;
+    HANDLE process = nullptr;
     bool seen = false, loaded = false;
-    while (GetTickCount64() - start < 40000) {
-        Sleep(250);
+    while (GetTickCount64() < end) {
+        Sleep(100);
         unsigned long long ms = GetTickCount64() - start;
-        DWORD pid = gamePid();
-        if (pid && !seen) logf("game: running after %llu ms", ms);
-        if (!pid && seen) {
-            logf("game: closed after %llu ms, mod %s", ms, loaded ? "was loaded" : "was never loaded");
-            return;
+        DWORD now = gamePid();
+        if (now != pid) {
+            if (pid) {
+                DWORD code = 0;
+                bool known = process && GetExitCodeProcess(process, &code);
+                logf("game: closed after %llu ms, exit code %s%08lx, mod %s", ms, known ? "" : "unknown ", code,
+                     loaded ? "was loaded" : "was never loaded");
+                end = GetTickCount64() + 15000; // it may start itself again
+            }
+            if (process) CloseHandle(process);
+            process = now ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, now) : nullptr;
+            pid = now;
+            loaded = false;
+            if (pid) {
+                seen = true;
+                logf("game: running after %llu ms", ms);
+                end = GetTickCount64() + 40000;
+            }
         }
-        seen = pid != 0;
         if (pid && !loaded && hasModule(pid, kAsi)) {
             loaded = true;
             logf("game: mod loaded after %llu ms", ms);
         }
     }
-    logf("game: after 40 s %s, mod %s", seen ? "still running" : "never seen running",
-         loaded ? "loaded" : "NOT loaded");
+    if (pid) logf("game: still running after 40 s, mod %s", loaded ? "loaded" : "NOT loaded");
+    else if (!seen) logf("game: never seen running");
+    if (process) CloseHandle(process);
 }
 
 void startGame(const std::wstring& exe) {
+    // the game's own shortcut opens the launcher, StarskyPC.exe started directly closes at once
     std::wstring dir = dirOf(exe);
+    std::wstring launcher = dir + L"\\" + kLauncher;
+    std::wstring target = isFile(launcher) ? launcher : exe;
     SHELLEXECUTEINFOW s = {sizeof(s)};
     s.fMask = SEE_MASK_NOASYNC;
-    s.lpFile = exe.c_str();
+    s.lpFile = target.c_str();
     s.lpDirectory = dir.c_str();
     s.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&s)) {
         showError(GetLastError());
         return;
     }
-    logf("setup: game started");
+    logf("setup: started %ls", baseOf(target).c_str());
     watchGame();
 }
 
